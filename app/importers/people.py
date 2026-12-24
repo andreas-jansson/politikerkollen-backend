@@ -140,6 +140,10 @@ def _sync_assignments(session: Session, person_id, riksdag_id: str, raw: dict, f
             item.get("from"), item.get("ordningsnummer"),
         )
         key = hashlib.sha256("|".join(p or "" for p in parts).encode()).hexdigest()
+        # Källan har ibland en extra rad som slutar samma dag som den börjar. Den längsta gäller.
+        end = parse_date(item.get("tom"))
+        if key in rows and (rows[key]["end_date"] or date.max) >= (end or date.max):
+            continue
         names = [t for t in as_list(item.get("uppgift")) if isinstance(t, str) and t.strip()]
         rows[key] = {
             "natural_key": key,
@@ -150,7 +154,7 @@ def _sync_assignments(session: Session, person_id, riksdag_id: str, raw: dict, f
             "status": clean(item.get("status")),
             "category": item.get("typ") or "okänd",
             "start_date": parse_date(item.get("from")),
-            "end_date": parse_date(item.get("tom")),
+            "end_date": end,
             "withdrawn_at": None,
             "source_document_id": fetched.source_document_id,
         }

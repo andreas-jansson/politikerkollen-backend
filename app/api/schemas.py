@@ -88,12 +88,39 @@ class ElectionOut(BaseModel):
     source: Source
 
 
+class PayItem(BaseModel):
+    label: str
+    percent: float | None  # Av ledamotsarvodet. NULL för grundarvoden.
+    amount: int
+    source: Source
+
+
+class UpcomingPay(BaseModel):
+    """Redan beslutat belopp för samma roller som i dag."""
+
+    valid_from: Date
+    total: int
+
+
+class PayOut(BaseModel):
+    """Vad rollerna ger rätt till per månad före skatt. Inte vad som har betalats ut."""
+
+    # leave: ledig, och riksdagen anger inte om ledigheten ger rätt till arvode. none: ingen roll med månadsarvode.
+    status: Literal["paid", "leave", "none"]
+    date: Date
+    items: list[PayItem]
+    total: int | None
+    upcoming: UpcomingPay | None
+    not_included: list[str]
+
+
 class PersonDetail(PersonSummary):
     biography: list[BiographySection]
     assignments: list[AssignmentOut]
     votes: VoteStats
     documents: dict[DocumentType, int]
     elections: list[ElectionOut]
+    pay: PayOut | None  # NULL när arvodesreglerna inte är importerade.
     source: Source
 
 
@@ -159,6 +186,34 @@ class DocumentOut(Model):
     date: Date | None
     status: str | None
     source_url: str
+
+
+class PayRateOut(BaseModel):
+    valid_from: Date
+    amount: int
+
+
+class PayRateSeries(BaseModel):
+    kind: Literal["member", "prime_minister", "minister"]
+    current: int | None
+    rates: list[PayRateOut]
+    source: Source
+
+
+class PaySupplementOut(BaseModel):
+    organ_code: str
+    organ_name: str
+    role: str
+    percent: float
+    amount: int | None
+    provision: str
+    source: Source
+
+
+class PayRules(BaseModel):
+    date: Date
+    rates: list[PayRateSeries]
+    supplements: list[PaySupplementOut]
 
 
 class PartyCount(PartyOut):

@@ -25,6 +25,7 @@ Med Docker: `docker compose up -d` och sedan `docker compose exec api python -m 
 python -m app.cli import                                  # allt, riksmötena 2025/26 och 2026/27
 python -m app.cli import --session 2024/25 --only votes   # äldre voteringar
 python -m app.cli import --only members --only election   # bara personer och val
+python -m app.cli import --only pay                       # bara arvodesregler
 ```
 
 - Kan köras om när som helst utan dubbletter. En avbruten import kan bara startas igen.
@@ -39,6 +40,8 @@ python -m app.cli import --only members --only election   # bara personer och va
 |---|---|---|
 | [Riksdagens öppna data](https://data.riksdagen.se/) | Personer, uppdrag, voteringar, motioner, interpellationer, frågor | Fri, ange "Källa: Sveriges riksdag". Det ska framgå att riksdagen inte står bakom tjänsten. Bilder: "Foto: Sveriges riksdag" |
 | [Valmyndigheten](https://www.val.se/valresultat-och-statistik/statistik-och-data) | Invalda i riksdagen 2026, efterträdare, personröster | Fri, ange Valmyndigheten |
+| [Ledamöternas arvoden](https://www.riksdagen.se/sv/ledamoter-och-partier/ledamoternas-arvoden-och-villkor/ledamoternas-arvoden/), [Statsrådsarvodesnämnden](https://www.riksdagen.se/sv/kontakt-och-besok/riksdagens-myndigheter-och-namnder/statsradsarvodesnamnden/) | Beslutade månadsarvoden sedan 2006 respektive 1994 | Webbsidor, ange källa |
+| [Lag 2016:1108](https://data.riksdagen.se/dokument/sfs-2016-1108.html), [lag 1989:185](https://data.riksdagen.se/dokument/sfs-1989-185.html) | Tillägg i procent av ledamotsarvodet | Fri |
 
 Inget av API:erna kräver nyckel eller kostar något. Kontrollerat 2026-12-24.
 
@@ -49,6 +52,10 @@ Inget av API:erna kräver nyckel eller kostar något. Kontrollerat 2026-12-24.
   `match_status = 'review'` och visas inte.
 - **Historik:** uppdrag raderas aldrig. De som försvinner ur källan får `withdrawn_at`.
 - **Okänt är inte noll:** saknade värden är `NULL` och räknas per import i `import_run.missing_fields`.
+- **Arvoden:** `app/pay.py` räknar vad dagens roller ger rätt till per månad före skatt, inte vad som har betalats ut.
+  För lediga görs ingen beräkning, eftersom riksdagen inte anger skälet. Om en webbsida eller lagtext har ändrats så
+  att den inte går att tolka avbryts importen och de tidigare beloppen behålls. Läs då om källan och uppdatera
+  `app/connectors/arvoden.py`. Procentsatserna gäller nuvarande lag, så beräkningen kan inte användas bakåt i tiden.
 - **Dataminimering:** föräldrar, bostadsort och folkbokföringskommun sparas inte i databasen. De finns kvar i
   rådatafilerna, som därför inte ska publiceras.
 

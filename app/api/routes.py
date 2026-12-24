@@ -21,11 +21,18 @@ from app.api.schemas import (
     Page,
     PartyCount,
     PartyTally,
+    PayItem,
+    PayOut,
+    PayRateOut,
+    PayRateSeries,
+    PayRules,
+    PaySupplementOut,
     PersonDetail,
     PersonSummary,
     PersonVote,
     Source,
     SourcesOut,
+    UpcomingPay,
     VoteStats,
 )
 from app.db import get_db
@@ -38,10 +45,13 @@ from app.models import (
     ElectionSeat,
     ImportRun,
     Party,
+    PayRate,
+    PaySupplement,
     Person,
     SourceDocument,
     Vote,
 )
+from app.pay import KINDS, ORGANS, calculate, rate_on, supplement_amount
 
 router = APIRouter(prefix="/api/v1")
 Db = Annotated[Session, Depends(get_db)]
@@ -82,6 +92,39 @@ def find_person(db: Session, slug: str) -> Person:
     if person is None:
         raise HTTPException(404, "Personen finns inte")
     return person
+
+
+def load_pay_rules(db: Session) -> tuple[list[PayRate], list[PaySupplement], dict[int, Source]]:
+    rates = db.scalars(select(PayRate).order_by(PayRate.valid_from.desc())).all()
+    supplements = db.scalars(select(PaySupplement)).all()
+    ids = {r.source_document_id for r in (*rates, *supplements)}
+    documents = db.scalars(select(SourceDocument).where(SourceDocument.id.in_(ids)))
+    return rates, supplements, {d.id: source(d) for d in documents}
+
+
+def pay_for(db: Session, assignments: list[Assignment], today: date) -> PayOut | None:
+    rates, supplements, sources = load_pay_rules(db)
+    if not supplements or any(rate_on(rates, kind, today) is None for kind in KINDS):
+        return None
+    now = calculate(assignments, rates, supplements, today)
+    upcoming = None
+    if now.items:
+        for start in sorted({r.valid_from for r in rates if r.valid_from > today}):
+            later = calculate(assignments, rates, supplements, today, rate_date=start)
+            if later.total != now.total:
+                upcoming = UpcomingPay(valid_from=start, total=later.total)
+                break
+    return PayOut(
+        status=now.status,
+        date=today,
+        items=[
+            PayItem(label=i.label, percent=i.percent, amount=i.amount, source=sources[i.source_document_id])
+            for i in now.items
+        ],
+        total=now.total if now.items else None,
+        upcoming=upcoming,
+        not_included=now.not_included,
+    )
 
 
 def filter_ballots(query: Select, q: str | None, session: str | None, committee: str | None) -> Select:
@@ -219,6 +262,7 @@ def get_person(db: Db, slug: str) -> PersonDetail:
             )
             for seat, doc in seats
         ],
+        pay=pay_for(db, assignments, today),
         source=source(db.get_one(SourceDocument, person.source_document_id), person.source_url),
     )
 
@@ -325,6 +369,44 @@ def get_ballot(db: Db, ballot_id: str) -> BallotDetail:
         parties=[PartyTally.model_validate(p) for p in parties],
         voters=[BallotVoter(**v._mapping) for v in voters],
         source=source(db.get_one(SourceDocument, ballot.source_document_id)),
+    )
+
+
+@router.get("/pay")
+def pay_rules(db: Db) -> PayRules:
+    today = date.today()
+    rates, supplements, sources = load_pay_rules(db)
+    member = rate_on(rates, "member", today)
+    series = []
+    for kind in KINDS:
+        own = [r for r in rates if r.kind == kind]
+        if own:
+            current = rate_on(own, kind, today)
+            series.append(
+                PayRateSeries(
+                    kind=kind,
+                    current=current.amount if current else None,
+                    rates=[PayRateOut(valid_from=r.valid_from, amount=r.amount) for r in own],
+                    source=sources[own[0].source_document_id],
+                )
+            )
+    order = list(ORGANS)
+    ranked = sorted(supplements, key=lambda s: (order.index(s.organ_code), -s.percent))
+    return PayRules(
+        date=today,
+        rates=series,
+        supplements=[
+            PaySupplementOut(
+                organ_code=s.organ_code,
+                organ_name=ORGANS[s.organ_code],
+                role=s.role,
+                percent=s.percent,
+                amount=supplement_amount(member, s) if member else None,
+                provision=s.provision,
+                source=sources[s.source_document_id],
+            )
+            for s in ranked
+        ],
     )
 
 

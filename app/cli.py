@@ -4,17 +4,19 @@ import argparse
 import logging
 import sys
 
+from app.connectors.arvoden import ArvodenClient
 from app.connectors.http import SourceClient, SourceDataError, SourceUnavailable
 from app.connectors.riksdagen import RiksdagenClient, session_code
 from app.connectors.valmyndigheten import ValmyndighetenClient
 from app.db import new_session
 from app.importers.documents import TYPES, import_documents
 from app.importers.election import import_personal_votes, import_seats
+from app.importers.pay import import_pay
 from app.importers.people import import_current_members, import_other_people
 from app.importers.runs import ImportLocked
 from app.importers.votes import import_proposals, import_votes
 
-STEPS = ["members", "votes", "documents", "election"]
+STEPS = ["members", "votes", "documents", "election", "pay"]
 DEFAULT_SESSIONS = ["2025/26", "2026/27"]
 log = logging.getLogger("import")
 
@@ -34,6 +36,8 @@ def run_import(sessions: list[str], only: list[str]) -> int:
                 jobs += [(import_documents, riksdagen, t, s) for t in TYPES]
         if "election" in only:
             jobs += [(import_seats, valmyndigheten), (import_personal_votes, valmyndigheten)]
+        if "pay" in only:
+            jobs.append((import_pay, ArvodenClient(SourceClient(db, "riksdagen"))))
         for job, *args in jobs:
             try:
                 job(db, *args)

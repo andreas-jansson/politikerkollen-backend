@@ -1,4 +1,4 @@
-"""Datamodell för fas 1.
+"""Datamodell för fas 1 och arvodena i fas 2.
 
 Varje sakuppgift pekar på det hämtade källdokument (SourceDocument) den kommer från.
 Tabeller för senare faser (bolag, bidrag, upphandling ...) läggs till när deras källor integreras.
@@ -7,6 +7,7 @@ Tabeller för senare faser (bolag, bidrag, upphandling ...) läggs till när der
 import uuid
 from datetime import date as Day
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -236,3 +238,26 @@ class ElectionSeat(Base):
     match_basis: Mapped[dict] = mapped_column(JSONB, default=dict)
     source_document_id: Mapped[int] = mapped_column(ForeignKey("source_document.id"))
     votes_source_document_id: Mapped[int | None] = mapped_column(ForeignKey("source_document.id"))
+
+
+class PayRate(Base):
+    """Beslutat månadsarvode före skatt, från och med valid_from tills nästa rad tar vid."""
+
+    __tablename__ = "pay_rate"
+
+    kind: Mapped[str] = mapped_column(String(20), primary_key=True)  # member | prime_minister | minister
+    valid_from: Mapped[Day] = mapped_column(Date, primary_key=True)
+    amount: Mapped[int] = mapped_column(Integer)
+    source_document_id: Mapped[int] = mapped_column(ForeignKey("source_document.id"))
+
+
+class PaySupplement(Base):
+    """Månatligt tillägg i procent av ledamotsarvodet enligt gällande lag. Äldre lydelser sparas inte."""
+
+    __tablename__ = "pay_supplement"
+
+    organ_code: Mapped[str] = mapped_column(String(40), primary_key=True)
+    role: Mapped[str] = mapped_column(String(60), primary_key=True)
+    percent: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    provision: Mapped[str] = mapped_column(String(80))
+    source_document_id: Mapped[int] = mapped_column(ForeignKey("source_document.id"))
