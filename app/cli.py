@@ -11,12 +11,13 @@ from app.connectors.valmyndigheten import ValmyndighetenClient
 from app.db import new_session
 from app.importers.documents import TYPES, import_documents
 from app.importers.election import import_personal_votes, import_seats
+from app.importers.findings import import_ku, import_notices
 from app.importers.pay import import_pay
 from app.importers.people import import_current_members, import_other_people
 from app.importers.runs import ImportLocked
 from app.importers.votes import import_proposals, import_votes
 
-STEPS = ["members", "votes", "documents", "election", "pay"]
+STEPS = ["members", "votes", "documents", "election", "pay", "findings"]
 DEFAULT_SESSIONS = ["2025/26", "2026/27"]
 log = logging.getLogger("import")
 
@@ -38,6 +39,8 @@ def run_import(sessions: list[str], only: list[str]) -> int:
             jobs += [(import_seats, valmyndigheten), (import_personal_votes, valmyndigheten)]
         if "pay" in only:
             jobs.append((import_pay, ArvodenClient(SourceClient(db, "riksdagen"))))
+        if "findings" in only:
+            jobs += [(import_notices, riksdagen), (import_ku, riksdagen)]
         for job, *args in jobs:
             try:
                 job(db, *args)

@@ -32,6 +32,14 @@ def plain_text(value: str | None) -> str | None:
     return re.sub(r"\s*\n\s*", "\n", text).strip() or None
 
 
+def running_text(markup: str) -> str:
+    """Dokumentets löptext på en rad. Avstavningar och formatering mitt i ord tas bort."""
+    text = re.sub(r"<(style|script|head)\b.*?</\1>", " ", markup, flags=re.S | re.I)
+    text = re.sub(r"</?(?:span|b|i|em|a|strong)\b[^>]*>", "", text, flags=re.I)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text)).replace("\xad", "").replace("\u200b", "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def session_code(session: str) -> str:
     """2025/26 -> 202526, 1999/2000 -> 19992000"""
     if not re.fullmatch(r"\d{4}/(\d{2}|\d{4})", session):
@@ -81,6 +89,17 @@ class RiksdagenClient:
     def report_proposals(self, report_id: str) -> list[dict]:
         data, _ = self._json(f"dokumentstatus/{report_id}.json", "dokumentstatus")
         return as_list((data.get("dokutskottsforslag") or {}).get("utskottsforslag"))
+
+    def document_text(self, external_id: str) -> tuple[str, Fetched]:
+        fetched = self.client.fetch(f"{BASE}/dokument/{external_id}.html")
+        text = running_text(fetched.content.decode("utf-8-sig", errors="replace"))
+        if len(text) < 200:
+            raise SourceDataError(f"{fetched.url}: dokumentet är tomt")
+        return text, fetched
+
+    def document_info(self, external_id: str) -> dict:
+        data, _ = self._json(f"dokumentstatus/{external_id}.json", "dokumentstatus")
+        return data["dokument"]
 
     def votes(self, session: str) -> tuple[Fetched, Iterator[tuple[str, list[dict]]]]:
         url = f"{BASE}/dataset/votering/votering-{session_code(session)}.json.zip"

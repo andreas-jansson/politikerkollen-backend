@@ -114,12 +114,70 @@ class PayOut(BaseModel):
     not_included: list[str]
 
 
+class FindingOut(BaseModel):
+    """Något riksdagen har slagit fast i ett offentligt dokument. quotes är ordagranna."""
+
+    kind: Literal["register", "ku"]
+    date: Date
+    role: str
+    title: str
+    quotes: list[str]
+    corrected: bool | None  # NULL när dokumentet inte säger om det är rättat.
+    reference: str
+    source: Source
+
+
+class FindingWithPerson(FindingOut):
+    person: PersonSummary
+
+
+class FindingCoverage(BaseModel):
+    """Vad som har sökts igenom. Utanför det är läget okänt."""
+
+    minutes: int
+    minutes_first: Date | None
+    minutes_last: Date | None
+    ku_sessions: list[str]
+
+
+class FindingsOut(BaseModel):
+    items: list[FindingWithPerson]
+    coverage: FindingCoverage
+
+
+class MemberAbsence(BaseModel):
+    slug: str
+    first_name: str
+    last_name: str
+    party_code: str | None
+    constituency: str | None
+    photo_url: str | None
+    party_role: str | None  # Partiledare eller språkrör. Förklarar inte frånvaron men är relevant att veta.
+    total: int
+    absent: int
+    share: float | None  # NULL när underlaget är för litet för att jämföras.
+
+
+class AbsenceOut(BaseModel):
+    """Frånvaro vid voteringar för tjänstgörande ledamöter. Källan anger inte orsaken."""
+
+    min_votes: int
+    high_share: float
+    first_date: Date | None
+    last_date: Date | None
+    compared: int
+    high: int
+    average: float | None  # Medelvärdet av de jämförda ledamöternas andelar.
+    members: list[MemberAbsence]
+
+
 class PersonDetail(PersonSummary):
     biography: list[BiographySection]
     assignments: list[AssignmentOut]
     votes: VoteStats
     documents: dict[DocumentType, int]
     elections: list[ElectionOut]
+    findings: list[FindingOut]
     pay: PayOut | None  # NULL när arvodesreglerna inte är importerade.
     source: Source
 

@@ -1,4 +1,4 @@
-"""Datamodell för fas 1 och arvodena i fas 2.
+"""Datamodell för fas 1 samt arvoden och konstaterade fel i fas 2.
 
 Varje sakuppgift pekar på det hämtade källdokument (SourceDocument) den kommer från.
 Tabeller för senare faser (bolag, bidrag, upphandling ...) läggs till när deras källor integreras.
@@ -260,4 +260,37 @@ class PaySupplement(Base):
     role: Mapped[str] = mapped_column(String(60), primary_key=True)
     percent: Mapped[Decimal] = mapped_column(Numeric(5, 2))
     provision: Mapped[str] = mapped_column(String(80))
+    source_document_id: Mapped[int] = mapped_column(ForeignKey("source_document.id"))
+
+
+class Minutes(Base):
+    """Kammarprotokoll som har sökts igenom efter talmannens meddelanden."""
+
+    __tablename__ = "minutes"
+
+    external_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    session: Mapped[str] = mapped_column(String(10))
+    date: Mapped[Day] = mapped_column(Date)
+    # Källans ändringstid. Protokollen justeras i efterhand och läses då om.
+    version: Mapped[str] = mapped_column(String(40))
+    source_document_id: Mapped[int] = mapped_column(ForeignKey("source_document.id"))
+
+
+class Finding(Base):
+    """Ett fel eller en anmärkning som riksdagen själv har slagit fast i ett offentligt dokument."""
+
+    __tablename__ = "finding"
+    __table_args__ = (UniqueConstraint("document_id", "section", "person_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # register | ku
+    person_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("person.id"), index=True)
+    date: Mapped[Day] = mapped_column(Date)
+    role: Mapped[str] = mapped_column(String(120))
+    title: Mapped[str] = mapped_column(Text)
+    quotes: Mapped[list] = mapped_column(JSONB)  # Ordagrant ur dokumentet.
+    corrected: Mapped[bool | None] = mapped_column(Boolean)  # NULL: framgår inte av dokumentet.
+    document_id: Mapped[str] = mapped_column(String(40))
+    section: Mapped[str] = mapped_column(String(20))
+    reference: Mapped[str] = mapped_column(String(120))
     source_document_id: Mapped[int] = mapped_column(ForeignKey("source_document.id"))

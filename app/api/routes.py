@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.schemas import (
+    AbsenceOut,
     AssignmentOut,
     BallotDetail,
     BallotSummary,
@@ -17,6 +18,11 @@ from app.api.schemas import (
     DocumentType,
     ElectionOut,
     Facet,
+    FindingCoverage,
+    FindingOut,
+    FindingsOut,
+    FindingWithPerson,
+    MemberAbsence,
     Meta,
     Page,
     PartyCount,
@@ -36,6 +42,7 @@ from app.api.schemas import (
     VoteStats,
 )
 from app.db import get_db
+from app.ku_findings import REVIEWED
 from app.models import (
     Assignment,
     Ballot,
@@ -43,7 +50,9 @@ from app.models import (
     Document,
     DocumentAuthor,
     ElectionSeat,
+    Finding,
     ImportRun,
+    Minutes,
     Party,
     PayRate,
     PaySupplement,
@@ -58,6 +67,10 @@ Db = Annotated[Session, Depends(get_db)]
 PageNumber = Annotated[int, Query(ge=1, le=100_000)]
 PageSize = Annotated[int, Query(ge=1, le=100)]
 Search = Annotated[str | None, Query(max_length=100)]
+# Under MIN_COMPARED voteringar säger andelen för lite för att jämföras med andras.
+MIN_COMPARED = 100
+HIGH_ABSENCE = 0.2
+LEADERS = ("Partiledare", "Språkrör")
 PUBLISHERS = {"riksdagen": "Sveriges riksdag", "valmyndigheten": "Valmyndigheten"}
 
 
@@ -85,6 +98,11 @@ def source(document: SourceDocument, url: str | None = None) -> Source:
         url=url or document.url,
         fetched_at=document.last_fetched_at,
     )
+
+
+def finding_fields(finding: Finding, document: SourceDocument) -> dict:
+    fields = {f: getattr(finding, f) for f in FindingOut.model_fields if f != "source"}
+    return fields | {"source": source(document)}
 
 
 def find_person(db: Session, slug: str) -> Person:
@@ -243,6 +261,12 @@ def get_person(db: Db, slug: str) -> PersonDetail:
         .where(ElectionSeat.person_id == person.id, ElectionSeat.match_status == "verified")
         .order_by(ElectionSeat.election_date.desc())
     ).all()
+    findings = db.execute(
+        select(Finding, SourceDocument)
+        .join(SourceDocument, SourceDocument.id == Finding.source_document_id)
+        .where(Finding.person_id == person.id)
+        .order_by(Finding.date.desc(), Finding.id)
+    ).all()
     return PersonDetail(
         **PersonSummary.model_validate(person).model_dump(),
         biography=person.biography,
@@ -262,6 +286,7 @@ def get_person(db: Db, slug: str) -> PersonDetail:
             )
             for seat, doc in seats
         ],
+        findings=[FindingOut(**finding_fields(f, doc)) for f, doc in findings],
         pay=pay_for(db, assignments, today),
         source=source(db.get_one(SourceDocument, person.source_document_id), person.source_url),
     )
@@ -369,6 +394,81 @@ def get_ballot(db: Db, ballot_id: str) -> BallotDetail:
         parties=[PartyTally.model_validate(p) for p in parties],
         voters=[BallotVoter(**v._mapping) for v in voters],
         source=source(db.get_one(SourceDocument, ballot.source_document_id)),
+    )
+
+
+@router.get("/absence")
+def absence(db: Db) -> AbsenceOut:
+    rows = db.execute(
+        select(
+            Person,
+            func.count(Vote.ballot_id).label("total"),
+            func.count(case((Vote.choice == "absent", 1))).label("absent"),
+        )
+        .outerjoin(Vote, Vote.person_id == Person.id)
+        .where(Person.is_current)
+        .group_by(Person.id)
+        .order_by(Person.sort_name, Person.id)
+    ).all()
+    leaders = dict(
+        db.execute(
+            select(Assignment.person_id, Assignment.role).where(
+                Assignment.category == "partiuppdrag", Assignment.role.in_(LEADERS), active(date.today())
+            )
+        ).all()
+    )
+    members = [
+        MemberAbsence(
+            **{f: getattr(p, f) for f in MemberAbsence.model_fields if hasattr(p, f)},
+            party_role=leaders.get(p.id),
+            total=total,
+            absent=absent,
+            share=absent / total if total >= MIN_COMPARED else None,
+        )
+        for p, total, absent in rows
+    ]
+    shares = [m.share for m in members if m.share is not None]
+    first, last = db.execute(select(func.min(Ballot.date), func.max(Ballot.date))).one()
+    return AbsenceOut(
+        min_votes=MIN_COMPARED,
+        high_share=HIGH_ABSENCE,
+        first_date=first,
+        last_date=last,
+        compared=len(shares),
+        high=sum(s > HIGH_ABSENCE for s in shares),
+        average=sum(shares) / len(shares) if shares else None,
+        members=members,
+    )
+
+
+@router.get("/findings")
+def list_findings(db: Db) -> FindingsOut:
+    rows = db.execute(
+        select(Finding, SourceDocument, Person)
+        .join(SourceDocument, SourceDocument.id == Finding.source_document_id)
+        .join(Person, Person.id == Finding.person_id)
+        .options(joinedload(Person.party))
+        .order_by(Finding.date.desc(), Person.sort_name, Finding.id)
+    ).all()
+    count, first, last = db.execute(
+        select(func.count(), func.min(Minutes.date), func.max(Minutes.date))
+    ).one()
+    ku_imported = db.scalar(
+        select(ImportRun.id)
+        .where(ImportRun.dataset == "konstitutionsutskottets granskning", ImportRun.status == "succeeded")
+        .limit(1)
+    )
+    return FindingsOut(
+        items=[
+            FindingWithPerson(**finding_fields(f, doc), person=PersonSummary.model_validate(person))
+            for f, doc, person in rows
+        ],
+        coverage=FindingCoverage(
+            minutes=count,
+            minutes_first=first,
+            minutes_last=last,
+            ku_sessions=sorted(REVIEWED.values()) if ku_imported else [],
+        ),
     )
 
 
